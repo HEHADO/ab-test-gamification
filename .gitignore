@@ -1,0 +1,15 @@
+# Скрытые файлы и папки: окружение .venv, кэш Jupyter, настройки программ
+.*
+!.gitignore
+!.gitattributes
+
+# Кэш Python
+__pycache__/
+
+# Создают ноутбук и presentation/build_slides.py
+data/processed/
+presentation/slides.html
+
+# Рабочие заметки. Из документов в репозиторий идёт только README
+*.md
+!/README.md
