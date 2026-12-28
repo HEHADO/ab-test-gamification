@@ -22,6 +22,7 @@ INK, MUTED, GRID, AXIS = "#1a1a1a", "#666666", "#e7e7e7", "#a8a8a8"
 GRAY, BLUE, RED, PALE = "#8f8f8f", "#257de0", "#ec4647", "#84b9f3"  # A, B, ухудшение, раскатка на всех
 METRICS = {"completion_share": "Доля выполненных домашек", "return_d7": "Возврат на 7-й день", "return_d14": "Возврат на 14-й день"}
 JUNIOR, SENIOR = R["bands"]["5–9"], R["bands"]["10–11"]
+VARIANTS, WEEKLY, HILLS, BOTS = R["variants"], R["weekly"], R["bootstrap_pp"], R["bots"]
 GRADES = range(5, 12)
 
 # Тексты слайдов верны только при таких результатах. Если ноутбук изменится, сборка остановится здесь
@@ -33,6 +34,15 @@ assert all((SENIOR[k]["p_holm"] < 0.05) == (k in ("completion_share", "module_do
 CONFIRMED = {k: {g: R["grades"][k][str(g)]["p_holm"] < 0.05 for g in GRADES} for k in METRICS}
 assert all(CONFIRMED["completion_share"].values())
 assert all([g for g in GRADES if CONFIRMED[k][g]] == [5, 6, 7] for k in ("return_d7", "return_d14"))
+assert all(v["bands"]["5–9"]["low"] > 0 for v in VARIANTS)
+assert all(v["bands"]["10–11"]["high"] < 0 if v["theme"] == "Завершение" else v["bands"]["10–11"]["low"] < 0 < v["bands"]["10–11"]["high"] for v in VARIANTS)
+MAIN_DIFF = {v["theme"]: v["bands"] for v in VARIANTS if v["name"].startswith("основной расчёт")}
+assert all(abs(m["diff"] - MAIN_DIFF[v["theme"]][band]["diff"]) < 0.002 for v in VARIANTS if v["name"].startswith("то же") for band, m in v["bands"].items())
+assert all(v["bands"]["5–9"]["diff"] < MAIN_DIFF[v["theme"]]["5–9"]["diff"] for v in VARIANTS if "действие" in v["name"])
+assert all(w["low"] > 0 for w in WEEKLY["5–9"].values()) and all(w["high"] < 0 for w in WEEKLY["10–11"].values())
+assert HILLS["5–9 классы"]["edges"][0] > 0 > HILLS["10–11 классы"]["edges"][-1]
+assert BOTS["others_with_seconds"] == 0 and BOTS["longest_pause_hours"] < 7 and BOTS["student_max_per_day"] == 3
+assert BOTS["program_days_from_20"] > 0.95 and all(0.32 < share < 0.35 for share in BOTS["program_kinds"].values())
 
 
 # ---------------------------------------------------------------- числа и рисунки
@@ -96,6 +106,43 @@ def cover_chart():
         out.append(text(x + w / 2, 446, f"{g} класс", 16, "middle", fill=MUTED))
     out.append(line(0, base, 7 * slot, base, AXIS))
     return svg(7 * slot, 452, "".join(out), "Разница в доле выполненных домашек по классам: рост в 5–9, спад в 10–11")
+
+
+def decision_chart():
+    """Четыре показателя в 5–9 и 10–11 классах: серый столбик — без достижений, синий — с ними."""
+    unit, top, step, h = 2.6, 44, 82, 21
+    columns = ((300, JUNIOR, "5–9 классы: включить"), (690, SENIOR, "10–11 классы: не включать"))
+    rows = (("completion_share", "Доля выполненных домашек", ""), ("module_done", "Завершили модуль", "наша замена: домашка каждую неделю"),
+            ("return_d7", "Вернулись на 7-й день", ""), ("return_d14", "Вернулись на 14-й день", ""))
+    out = [text(x, 22, title, 23, weight=600) for x, _, title in columns]
+    for i, (k, name, note) in enumerate(rows):
+        y = top + i * step
+        out += [line(0, y, 1136, y, "#dcdcdc"), text(0, y + (38 if note else 48), name, 20), text(0, y + 61, note, 15, fill=MUTED)]
+        for x, band, _ in columns:
+            for j, (g, color) in enumerate((("A", GRAY), ("B", BLUE))):
+                yy, w = y + 18 + j * (h + 3), band[k][g] * 100 * unit
+                out += [bar(x, yy, w, h, color), text(x + w + 10, yy + 17, pct(band[k][g]), 22 if j else 18, weight=600 if j else 400, fill=INK if j else MUTED)]
+            if band[k]["p_holm"] >= 0.05:
+                out.append(text(x + w + 86, yy + 16, "снижение не доказано", 15, fill=MUTED))
+            out.append(line(x, y + 12, x, y + step - 12, AXIS))
+    return svg(1136, top + 4 * step, "".join(out), "Четыре показателя без достижений и с ними в 5–9 и 10–11 классах")
+
+
+def raster_chart():
+    """Каждая точка — одно действие: слева аккаунт, в котором работала программа, справа обычный ученик."""
+    x0, w, gap, top, step = 36, 302, 42, 44, 17.4
+    bottom = top + 20 * step + 14
+    out = []
+    for p, (who, name) in enumerate((("bot", "С программой"), ("student", "Обычный ученик"))):
+        left, moments = x0 + p * (w + gap), BOTS["example_minutes"][who]
+        out.append(text(left, 18, f"{name}: {len(moments)} действий", 18, weight=600))
+        for day in (4, 11, 18, 24):
+            y = top + (day - 4) * step
+            out += [line(left, y, left + w, y), text(x0 - 12, y + 5, day, 15, "end", fill=MUTED) if p == 0 else ""]
+        out += [text(left + hour / 24 * w, bottom + 21, hour, 15, "middle", fill=MUTED) for hour in range(0, 25, 6)]
+        out += [dot(left + m % 1440 / 1440 * w, top + m // 1440 * step, MUTED, 2.8) for m in moments]
+        out.append(line(left, bottom, left + w, bottom, AXIS))
+    return svg(x0 + 2 * w + gap + 10, bottom + 28, "".join(out), "Действия по дням и часам: программа работает круглые сутки, ученик — с 15 до 22 часов")
 
 
 def main_chart():
@@ -183,10 +230,96 @@ def policy_chart():
     return svg(590, 3 * step - 40, "".join(out), "Прирост при раскатке на всех и только на 5–9 классы")
 
 
+def effect(x1, x, x2, y, m):
+    """Точка с интервалом: синяя — рост, красная — спад, пустая — интервал задевает ноль."""
+    sure = m["low"] > 0 or m["high"] < 0
+    color = MUTED if not sure else BLUE if m["diff"] > 0 else RED
+    return line(x1, y, x2, y, color, 3 if sure else 1.5) + dot(x, y, color, 4.5, not sure)
+
+
+def variants_chart():
+    left, unit, lo, row = 344, 6.2, -22, 24
+    X = lambda v: left + (v * 100 - lo) * unit
+    out, y, theme = [], 0, None
+    for v in VARIANTS:
+        if v["theme"] != theme:
+            theme, y = v["theme"], y + (17 if theme is None else 28)
+            out.append(text(left - 14, y, theme, 16, "end", 600))
+            if y == 17:
+                out += [text(X(v["bands"][band]["diff"]), y, f"{band} классы", 15, "middle", fill=MUTED) for band in ("5–9", "10–11")]
+            y += row - 5
+        out.append(text(left - 14, y + 5, v["name"], 15, "end"))
+        for band, shift in (("5–9", -4.5), ("10–11", 4.5)):
+            m = v["bands"][band]
+            out.append(effect(X(m["low"]), X(m["diff"]), X(m["high"]), y + shift, m))
+        y += row
+    bottom = y - 8
+    grid = [line(X(v / 100), 28, X(v / 100), bottom, AXIS if v == 0 else GRID) for v in range(-20, 41, 10)]
+    grid += [text(X(v / 100), bottom + 21, ru(v, 0, v != 0), 15, "middle", fill=MUTED) for v in range(-20, 41, 10)]
+    return svg(780, bottom + 26, "".join(grid + out), f"Разница между группами в {len(VARIANTS)} вариантах расчёта: в 5–9 классах рост, в 10–11 спад или нет доказанных изменений")
+
+
+def weekly_chart():
+    X, Y = lambda week: 62 + (week - 1) * 84, lambda v: 186 - v * 8.4
+    out = []
+    for v in (-10, 0, 10, 20):
+        out += [line(36, Y(v), 238, Y(v), AXIS if v == 0 else GRID), text(28, Y(v) + 5, ru(v, 0, v != 0), 14, "end", fill=MUTED)]
+    for band, color, up in (("5–9", BLUE, True), ("10–11", RED, False)):
+        rows = [(int(week), {k: v * 100 for k, v in m.items()}) for week, m in WEEKLY[band].items()]
+        points = " ".join(f"{X(w):.1f},{Y(m['diff']):.1f}" for w, m in rows)
+        out.append(f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="2"/>')
+        for w, m in rows:
+            out += [line(X(w), Y(m["low"]), X(w), Y(m["high"]), color, 3), dot(X(w), Y(m["diff"]), color, 5.5),
+                    text(X(w), Y(m["high"]) - 8 if up else Y(m["low"]) + 20, ru(m["diff"], 0, True), 17, "middle", 600)]
+        out.append(text(246, Y(rows[-1][1]["diff"]) + 5, f"{band} классы", 15))
+    out += [text(X(w), 316, f"{w}-я неделя", 14, "middle", fill=MUTED) for w in (1, 2, 3)]
+    return svg(346, 322, "".join(out), "Разница в доле выполненных домашек по неделям: в 5–9 классах рост, в 10–11 спад все три недели")
+
+
+def bootstrap_chart():
+    X, base, scale = lambda v: (v + 9.2) * 12.4, 290, 300
+    out = [line(X(0), 14, X(0), base, AXIS)]
+    for segment, color in (("10–11 классы", RED), ("5–9 классы", BLUE)):
+        edges, density = HILLS[segment]["edges"], HILLS[segment]["density"]
+        steps = "".join(f"V{base - d * scale:.1f}H{X(e):.1f}" for d, e in zip(density, edges[1:]))
+        out += [f'<path d="M{X(edges[0]):.1f} {base}{steps}V{base}z" fill="{color}"/>',
+                text(X((edges[0] + edges[-1]) / 2), base - max(density) * scale - 12, segment, 15, "middle")]
+    out += [line(0, base, 346, base, AXIS)] + [text(X(v), 316, ru(v, 0, v != 0), 14, "middle", fill=MUTED) for v in (-5, 0, 5, 10, 15)]
+    return svg(346, 322, "".join(out), "Разница средних в 10 000 случайных выборок: в 5–9 классах всегда выше нуля, в 10–11 всегда ниже")
+
+
+def peeking_chart():
+    X, Y = lambda day: 40 + (day - 1) * 9.8, lambda v: 290 - v * 9
+    out = []
+    for v in (0, 10, 20, 30):
+        out += [line(40, Y(v), 236, Y(v), AXIS if v == 0 else GRID), text(32, Y(v) + 5, f"{v}%", 14, "end", fill=MUTED)]
+    for name, color, label in (("daily_by_day", RED, "каждый день"), ("once_by_day", GRAY, "один раз")):
+        shares = R["peeking"][name]
+        points = " ".join(f"{X(day):.1f},{Y(v):.1f}" for day, v in enumerate(shares, 1))
+        out += [f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="2.5"/>', dot(X(21), Y(shares[-1]), color, 5),
+                text(248, Y(shares[-1]) + 2, ru(shares[-1], 0) + "%", 20, weight=600), text(248, Y(shares[-1]) + 21, label, 15, fill=MUTED)]
+    out += [text(X(day), 316, day, 14, "middle", fill=MUTED) for day in (1, 7, 14)] + [text(X(21), 316, "21-й день", 14, "middle", fill=MUTED)]
+    return svg(346, 322, "".join(out), "Доля ложных находок по дням: при ежедневной проверке растёт, при одной остаётся прежней")
+
+
+def returns_chart():
+    unit, step, h = 32, 158, 36
+    out = []
+    for i, day in enumerate((7, 14)):
+        y = i * step
+        out.append(text(0, y + 18, f"На {day}-й день", 18, weight=600))
+        for j, (v, color) in enumerate(((JUNIOR[f"return_d{day}"]["diff"], BLUE), (actions[day], PALE))):
+            yy = y + 32 + j * (h + 3)
+            out += [bar(0, yy, v * 100 * unit, h, color), text(v * 100 * unit + 10, yy + 25, pp(v), 20, weight=600)]
+        out.append(line(0, y + 26, 0, y + 113, AXIS))
+    return svg(480, step + 116, "".join(out), "Прирост возврата в 5–9 классах по отметкам в логах и по реальным действиям")
+
+
 # ---------------------------------------------------------------- тексты
 N = R["n"]
 total = N["A"] + N["B"]
 actions = {d: USERS[USERS["grade"] <= 9].groupby("group")[f"active_d{d}"].mean().diff().iloc[-1] for d in (7, 14)}  # B − A по реальным действиям
+assert all(0 < v < JUNIOR[f"return_d{d}"]["diff"] for d, v in actions.items())
 growth = {k: ru((R["activity"]["B"][k] / R["activity"]["A"][k] - 1) * 100, 0, True) + "%" for k in ("logins", "started", "completed")}
 
 
@@ -194,20 +327,6 @@ def span(keys, grades):
     """Диапазон прироста по классам, п. п.: «15–20»."""
     values = [R["grades"][k][str(g)]["diff"] * 100 for k in keys for g in grades]
     return f"{min(values):.0f}–{max(values):.0f}"
-
-
-def decision_rows():
-    rows = [("completion_share", "Доля выполненных домашек"), ("module_done", "Завершили модуль<small>наша замена: домашка каждую неделю</small>"),
-            ("return_d7", "Вернулись на 7-й день"), ("return_d14", "Вернулись на 14-й день")]
-    out = ""
-    for k, name in rows:
-        cells = ""
-        for band in (JUNIOR, SENIOR):
-            m = band[k]
-            note = "" if m["p_holm"] < 0.05 else '<small>снижение не доказано</small>'
-            cells += f'<td><span class="from">{pct(m["A"])}</span><span class="arrow">→</span><b>{pct(m["B"])}</b>{note}</td>'
-        out += f"<tr><th>{name}</th>{cells}</tr>"
-    return out
 
 
 def activity_rows():
@@ -230,13 +349,8 @@ SLIDES = [
 </figure>"""),
     # 2
     ("Раскатить достижения на 5–9 классы, для 10–11 доработать", 10, f"""
-<table class="decision">
-  <thead>
-    <tr><td></td><th>{key(BLUE, "5–9 классы: включить")}</th><th>{key(RED, "10–11 классы: не включать")}</th></tr>
-    <tr class="sub"><td></td><td>без достижений → с достижениями</td><td>без достижений → с достижениями</td></tr>
-  </thead>
-  <tbody>{decision_rows()}</tbody>
-</table>
+<p class="legend">{key(GRAY, "без достижений")}{key(BLUE, "с достижениями")}</p>
+{decision_chart()}
 <p class="takeaway">В среднем по всем ученикам метрики выросли. Поэтому без разбивки по классам не видно, что старшеклассникам, а это {pct(N["senior_share"], 0)} учеников, стало хуже.</p>"""),
     # 3
     ("Гипотеза: с достижениями ученики чаще доводят учёбу до конца и возвращаются", 2, f"""
@@ -283,6 +397,20 @@ SLIDES = [
 </div>
 <p class="note">p — вероятность увидеть такое или большее различие, если на самом деле группы одинаковы. Тревожный порог — меньше 0,01.</p>"""),
     # 5
+    (f"Исключили {N['bots']} ботов: в этих аккаунтах работала программа", 3, f"""
+<div class="split bots">
+  <section>
+    <p class="legend"><span>Точка — одно действие. По горизонтали час суток, по вертикали день мая</span></p>
+    {raster_chart()}
+  </section>
+  <ul class="points">
+    <li><b>Работала без остановки.</b> Каждый день и в любой час, самая долгая пауза меньше 7 часов.</li>
+    <li><b>Действовала наугад.</b> Почти каждый день от 20 до {BOTS["program_max_per_day"]} действий, у ученика — не больше трёх. Входит, начинает и выполняет домашки поровну.</li>
+    <li><b>Других таких аккаунтов нет.</b> Действия программы записаны с секундами, у всех остальных пользователей время указано ровно до минуты.</li>
+    <li><b>За аккаунтами, похоже, настоящие ученики.</b> Без действий программы остаётся обычная активность: {ru(BOTS["evening_without_seconds"]["bot"], 0)} действий с 15 до 22 часов за три недели, у других учеников — {ru(BOTS["evening_without_seconds"]["student"], 0)}.</li>
+  </ul>
+</div>"""),
+    # 6
     ("В среднем все три главные метрики выросли больше порога", 7, f"""
 {main_chart()}
 <div class="cols three notes">
@@ -290,7 +418,7 @@ SLIDES = [
   <p><b>Порог (MDE).</b> Наименьший прирост, который такой тест замечает с вероятностью 80%. Своего порога бизнес не задавал.</p>
   <p><b>Слабое место — 7-й день.</b> Интервал начинается с {pp(R["main"]["return_d7"]["low"])}, чуть ниже порога {ru(R["threshold"]["return_d7"] * 100)}: настоящий прирост может быть и меньше.</p>
 </div>"""),
-    # 6
+    # 7
     (f"С достижениями модуль завершают {ru(R['funnel']['Завершил модуль']['B'], 0)}% учеников вместо {ru(R['funnel']['Завершил модуль']['A'], 0)}%", 6, f"""
 <div class="split funnel">
   <section>
@@ -307,7 +435,7 @@ SLIDES = [
     <p>Домашки начинают все, разница появляется в конце. Доля выполненных выросла не потому, что ученики стали меньше начинать: начинают они тоже больше.</p>
   </section>
 </div>"""),
-    # 7
+    # 8
     ("Средний рост скрывает спад в 10–11 классах", 8, f"""
 <p class="legend"><span>Разница между группами, процентных пунктов (п. п.)</span>{key(BLUE, "рост подтверждён")}{key(RED, "спад подтверждён")}<span class="key hollow"><i></i><span>не подтверждено</span></span></p>
 <div class="grades">
@@ -319,7 +447,7 @@ SLIDES = [
   </div>
 </div>
 <p class="note">Линии — 95% доверительные интервалы. «Подтверждено» — p &lt; 0,05 с поправкой на семь классов. Поправка строже: в 9 и 11 классах линия возврата на 7-й день не задевает ноль, но эффект не подтверждён. То, что эффект в классах разный, проверено отдельно: p &lt; 0,001 для каждой метрики.</p>"""),
-    # 8
+    # 9
     ("Раскатка только на 5–9 классы даст больше, чем раскатка на всех", 8, f"""
 <div class="split policy">
   <section>
@@ -337,42 +465,60 @@ SLIDES = [
     <p>Снижение возврата у них не доказано, поэтому по возврату выигрыш менее надёжен, чем по домашкам.</p>
   </section>
 </div>"""),
-    # 9
-    ("Вывод устойчив, но причина спада и точный прирост возврата неизвестны", 9, f"""
-<div class="split lists">
+    # 10
+    (f"Вывод не меняется ни в одном из {len(VARIANTS)} вариантов расчёта", 9, f"""
+<p class="legend"><span>Разница между группами, процентных пунктов (п. п.)</span>{key(BLUE, "рост")}{key(RED, "спад")}<span class="key hollow"><i></i><span>интервал задевает ноль</span></span></p>
+<div class="variants">
+  {variants_chart()}
+  <div class="side">
+    <div><b>5–9 классы</b><p>Рост в каждом варианте: и домашек, и возврата.</p></div>
+    <div><b>10–11 классы</b><p>Домашек меньше при любом определении. Снижение возврата не доказано ни в одном варианте.</p></div>
+    <div><b>Боты и очистка</b><p>На числа почти не влияют: таких аккаунтов мало, и они попали в обе группы.</p></div>
+    <div><b>Возврат по действиям</b><p>Растёт меньше, чем по отметкам в логах. Поэтому точный прирост под вопросом.</p></div>
+  </div>
+</div>"""),
+    # 11
+    ("Эффект держится все три недели и не похож на случайность", 9, f"""
+<div class="cols trio">
+  <section><h3>Не угасает по неделям</h3>
+    <p class="legend">Разница в доле выполненных домашек, п. п.</p>
+    {weekly_chart()}
+    <p>Три недели — короткий срок, поэтому после раскатки за эффектом нужно следить.</p></section>
+  <section><h3>Повторяется в 10 000 выборок</h3>
+    <p class="legend">Та же разница в случайных выборках, п. п.</p>
+    {bootstrap_chart()}
+    <p>Мы 10 000 раз заново набирали учеников случайным образом. Ни разу рост не превратился в спад, а спад — в рост.</p></section>
+  <section><h3>Результат смотрели один раз</h3>
+    <p class="legend">Как часто находится эффект, которого нет</p>
+    {peeking_chart()}
+    <p>Если смотреть каждый день и остановиться на первой удаче, ложный эффект найдётся в {ru(R["peeking"]["daily"], 0)}% случаев вместо {ru(R["peeking"]["once"], 0)}%.</p></section>
+</div>"""),
+    # 12
+    ("Причина спада и точный прирост возврата пока неизвестны", 10, f"""
+<div class="split unknown">
+  <ul class="points">
+    <li><b>Почему старшеклассникам хуже.</b> В логах нет действий с достижениями.</li>
+    <li><b>Точный прирост возврата.</b> Отметки о возврате расходятся с реальными действиями. По действиям прирост тоже есть, но меньше.</li>
+    <li><b>Сколько учеников завершили модуль.</b> Такого события в логах нет, мы взяли замену: домашка в каждую из трёх недель.</li>
+    <li><b>Что будет через несколько месяцев.</b> Тест длился три недели.</li>
+  </ul>
   <section>
-    <h3>Что проверили: вывод тот же</h3>
-    <ul>
-      <li><b>Другие определения.</b> Завершение и возврат посчитали ещё несколькими способами, брали и данные без очистки.</li>
-      <li><b>Время.</b> Разница в домашках держится все три недели.</li>
-      <li><b>Метод расчёта.</b> Интервалы, построенные на 10 000 случайных выборок (bootstrap), почти совпали с основными.</li>
-      <li><b>Подглядывание.</b> Результат смотрели один раз, в конце. Ежедневная проверка дала бы {ru(R["peeking"]["daily"], 0)}% ложных находок вместо {ru(R["peeking"]["once"], 0)}%.</li>
-    </ul>
-  </section>
-  <section>
-    <h3>Чего не знаем</h3>
-    <ul>
-      <li><b>Почему старшеклассникам хуже.</b> В логах нет действий с достижениями.</li>
-      <li><b>Точный прирост возврата.</b> В 5–9 классах по отметкам он {pp(JUNIOR["return_d7"]["diff"])} и {pp(JUNIOR["return_d14"]["diff"])} п. п., по реальным действиям {pp(actions[7])} и {pp(actions[14])}.</li>
-      <li><b>Сколько учеников завершили модуль.</b> Такого события в логах нет, мы взяли замену.</li>
-      <li><b>Что будет через несколько месяцев.</b> Тест длился три недели.</li>
-    </ul>
+    <h3>Прирост возврата в 5–9 классах, п. п.</h3>
+    <p class="legend">{key(BLUE, "по отметкам в логах")}{key(PALE, "по реальным действиям")}</p>
+    {returns_chart()}
   </section>
 </div>"""),
-    # 10
-    ("План: включить в 5–9 классах, для 10–11 готовить новый тест", 10, """
+    # 13
+    ("План: включить в 5–9 классах, для 10–11 готовить новый тест", 10, f"""
 <table class="steps">
   <thead><tr><td></td><td>Что сделать</td><td>Как поймём, что получилось</td></tr></thead>
   <tbody>
     <tr><th>5–9 классы</th><td>Включить достижения. Небольшую часть учеников, например 10%, оставить без них</td><td>Через два-три месяца сравнить обе части: держится ли прирост</td></tr>
     <tr><th>10–11 классы</th><td>Не включать. Узнать у старшеклассников, что им мешает, и изменить механику</td><td>Новый тест только для 10–11 классов</td></tr>
     <tr><th>Данные</th><td>Записывать завершение модуля и действия с достижениями, исправить отметки о возврате</td><td>В следующем тесте завершение и возврат считаем напрямую, без замен</td></tr>
+    <tr><th>{N["bots"]} аккаунтов</th><td>Выяснить, откуда в них программа. Сразу не блокировать: за ними, похоже, настоящие ученики</td><td>В логах больше нет действий, записанных с секундами</td></tr>
   </tbody>
-</table>
-<div class="ask">
-  <h3>Что нужно от вас</h3>
-  <p>Согласовать раскатку на 5–9 классы и назвать прирост, ради которого стоит дорабатывать механику для 10–11.</p>
-</div>"""),
+</table>"""),
 ]
 
 CSS = """
@@ -397,18 +543,13 @@ footer { position: absolute; left: 72px; right: 72px; bottom: 24px; display: fle
 .legend { display: flex; gap: 28px; font-size: 16px; color: #666; margin-bottom: 14px }
 .split { display: grid; gap: 64px }
 .cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px } .cols.two { grid-template-columns: repeat(3, 1fr) }
-.from { color: #666 } .arrow { color: #a8a8a8; margin: 0 12px }
+.from { color: #666 }
 
 .cover { padding: 0 72px; display: grid; grid-template-columns: 500px 574px; gap: 62px; align-items: center }
 .cover .lead { font-size: 23px; line-height: 1.4; color: #444; margin: 26px 0 72px }
 .cover .meta { font-size: 17px; line-height: 1.6; color: #666 }
 .cover figcaption { font-size: 17px; color: #666; margin-bottom: 14px }
 
-.decision th, .decision td { padding: 15px 0; border-top: 1px solid #dcdcdc; vertical-align: middle; font-size: 21px }
-.decision thead th { border: 0; font-size: 24px; font-weight: 600; padding: 0 0 2px } .decision thead td { border: 0; padding: 0 }
-.decision .sub td { font-size: 16px; color: #666; padding: 0 0 12px }
-.decision td:nth-child(1), .decision tbody th { width: 336px } .decision .from { font-size: 25px } .decision td b { font-size: 32px }
-.decision small { display: inline-block; font-size: 16px; color: #666; margin-left: 16px } .decision th small { display: block; margin: 0 }
 .takeaway { margin-top: 26px; padding-top: 22px; border-top: 1px solid #dcdcdc; font-size: 21px; padding-right: 130px }
 
 .sheet { display: grid; grid-template-columns: 196px 1fr }
@@ -433,11 +574,14 @@ footer { position: absolute; left: 72px; right: 72px; bottom: 24px; display: fle
 .policy { grid-template-columns: 590px 1fr; gap: 72px } .policy .legend + .legend { margin-bottom: 24px } .policy section:last-child p { font-size: 18px; margin-bottom: 12px } .policy .after { margin: 12px 0 34px !important }
 .policy .big { font-size: 20px !important; margin-bottom: 4px !important } .policy .big b { display: inline-block; min-width: 118px; font-size: 40px; line-height: 1.25 }
 
-.lists { grid-template-columns: 1fr 1fr } .lists ul { list-style: none } .lists li { padding: 15px 0; border-top: 1px solid #dcdcdc; font-size: 19px }
+.points { list-style: none } .points li { padding: 14px 0 15px; border-top: 1px solid #dcdcdc; font-size: 18px }
+.bots { grid-template-columns: 692px 1fr; gap: 48px }
+.variants { display: flex; gap: 44px } .variants .side { padding-top: 0; width: 312px } .variants .side div { padding: 14px 0 15px; border-top: 1px solid #dcdcdc }
+.trio { gap: 46px } .trio h3 { margin-bottom: 4px } .trio svg { margin-left: -2px } .trio svg + p { margin-top: 18px; font-size: 17px }
+.unknown { grid-template-columns: 1fr 480px; gap: 88px } .unknown .legend { margin-bottom: 24px } .unknown .points li { padding: 19px 0 21px; font-size: 20px }
 
 .steps td, .steps th { vertical-align: top; padding: 17px 36px 17px 0; border-top: 1px solid #dcdcdc; font-size: 19px } .steps th { font-weight: 600; width: 190px }
 .steps thead td { border: 0; padding: 0 0 10px; font-size: 16px; color: #666 } .steps tbody td { width: 473px }
-.ask { margin-top: 24px; padding: 20px 26px 22px; background: #eef4fc } .ask h3 { margin-bottom: 4px } .ask p { font-size: 20px }
 """
 
 
